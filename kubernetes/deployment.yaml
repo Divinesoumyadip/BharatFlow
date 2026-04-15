@@ -1,0 +1,173 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bharatflow-api
+  namespace: bharatflow
+  labels:
+    app: bharatflow-api
+    version: "1.0.0"
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: bharatflow-api
+  template:
+    metadata:
+      labels:
+        app: bharatflow-api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+      - name: bharatflow-api
+        image: divinesoumyadip/bharatflow:latest
+        ports:
+        - containerPort: 8000
+        env:
+        - name: REDIS_URL
+          valueFrom:
+            secretKeyRef:
+              name: bharatflow-secrets
+              key: redis-url
+        - name: NEO4J_URI
+          valueFrom:
+            secretKeyRef:
+              name: bharatflow-secrets
+              key: neo4j-uri
+        - name: KAFKA_BOOTSTRAP_SERVERS
+          value: "kafka-service:9092"
+        resources:
+          requests:
+            memory: "2Gi"
+            cpu: "1000m"
+          limits:
+            memory: "4Gi"
+            cpu: "2000m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        volumeMounts:
+        - name: model-storage
+          mountPath: /app/models
+      volumes:
+      - name: model-storage
+        persistentVolumeClaim:
+          claimName: bharatflow-models-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bharatflow-api-service
+  namespace: bharatflow
+spec:
+  selector:
+    app: bharatflow-api
+  ports:
+  - protocol: TCP
+    port: 80
+    targetPort: 8000
+  type: LoadBalancer
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: bharatflow-api-hpa
+  namespace: bharatflow
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: bharatflow-api
+  minReplicas: 2
+  maxReplicas: 20
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bharatflow-ml-monitor
+  namespace: bharatflow
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bharatflow-ml-monitor
+  template:
+    metadata:
+      labels:
+        app: bharatflow-ml-monitor
+    spec:
+      containers:
+      - name: ml-monitor
+        image: divinesoumyadip/bharatflow-monitor:latest
+        ports:
+        - containerPort: 8001
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "1Gi"
+            cpu: "500m"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bharatflow-models-pvc
+  namespace: bharatflow
+spec:
+  accessModes:
+  - ReadWriteMany
+  resources:
+    requests:
+      storage: 10Gi
+  storageClassName: standard
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: bharatflow-ingress
+  namespace: bharatflow
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/rate-limit: "1000"
+spec:
+  tls:
+  - hosts:
+    - api.bharatflow.in
+    secretName: bharatflow-tls
+  rules:
+  - host: api.bharatflow.in
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: bharatflow-api-service
+            port:
+              number: 80
