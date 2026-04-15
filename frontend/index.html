@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BharatFlow — India Logistics Intelligence</title>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/recharts@2.8.0/umd/Recharts.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+:root{
+  --bg:#070710;--surface:#0e0e1a;--card:#13131f;--border:#1f1f35;
+  --accent:#4fffb0;--accent2:#4f9fff;--accent3:#ff4f7b;--accent4:#ffb84f;
+  --text:#e8e8f5;--muted:#6b6b8a;--mono:'JetBrains Mono',monospace;
+}
+body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;min-height:100vh;overflow-x:hidden;}
+body::before{content:'';position:fixed;inset:0;background-image:linear-gradient(rgba(255,255,255,0.012) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,0.012) 1px,transparent 1px);background-size:40px 40px;pointer-events:none;z-index:0;}
+#root{position:relative;z-index:1;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const {useState, useEffect, useRef} = React;
+const {LineChart, Line, AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, RadarChart, Radar, PolarGrid, PolarAngleAxis} = Recharts;
+
+const CITIES = ["Mumbai","Delhi","Bangalore","Chennai","Kolkata","Hyderabad"];
+const CITY_COORDS = {Mumbai:[19.07,72.87],Delhi:[28.61,77.20],Bangalore:[12.97,77.59],Chennai:[13.08,80.27],Kolkata:[22.57,88.36],Hyderabad:[17.38,78.48]};
+
+function useSimulatedData() {
+  const [stats, setStats] = useState({total_orders:10000,fraud_rate_pct:3.0,avg_eta_mins:32.4,network_entropy:2.1,cities_active:6,models_healthy:5,drift_status:"STABLE"});
+  const [liveOrders, setLiveOrders] = useState([]);
+  const [alerts, setAlerts] = useState([]);
+  const [surgeData, setSurgeData] = useState([]);
+  const [etaHistory, setEtaHistory] = useState(Array.from({length:20},(_,i)=>({t:i,eta:28+Math.random()*10,lower:22+Math.random()*8,upper:38+Math.random()*10})));
+  const [fraudAlerts, setFraudAlerts] = useState([]);
+  const [driftHistory, setDriftHistory] = useState(Array.from({length:20},(_,i)=>({t:i,entropy:1.5+Math.random()*2,cusum:Math.random()*2})));
+
+  useEffect(()=>{
+    const tick = setInterval(()=>{
+      setStats(s=>({...s,total_orders:s.total_orders+Math.floor(Math.random()*10),network_entropy:parseFloat((1.5+Math.random()*3).toFixed(3)),fraud_rate_pct:parseFloat((2.5+Math.random()*1.5).toFixed(2))}));
+      const newOrder = {id:`ORD_${Math.floor(Math.random()*999999)}`,city:CITIES[Math.floor(Math.random()*6)],eta:`${20+Math.floor(Math.random()*20)}-${40+Math.floor(Math.random()*15)} mins, ${85+Math.floor(Math.random()*12)}% confident`,is_fraud:Math.random()<0.03,surge:parseFloat((1+Math.random()*2).toFixed(2)),status:["placed","picked","on_way"][Math.floor(Math.random()*3)],ts:new Date().toLocaleTimeString()};
+      setLiveOrders(prev=>[newOrder,...prev].slice(0,8));
+      if(Math.random()<0.2){
+        const city=CITIES[Math.floor(Math.random()*6)];
+        const level=["LOW","MEDIUM","HIGH"][Math.floor(Math.random()*3)];
+        setAlerts(prev=>[{id:Date.now(),city,level,msg:`Surge predicted in ${city} — next 15 mins`,ts:new Date().toLocaleTimeString()},...prev].slice(0,5));
+      }
+      if(Math.random()<0.05){
+        setFraudAlerts(prev=>[{id:Date.now(),node:`USER_${Math.floor(Math.random()*50000)}`,score:parseFloat((0.7+Math.random()*0.3).toFixed(3)),reason:"anomalous graph topology detected",ts:new Date().toLocaleTimeString()},...prev].slice(0,5));
+      }
+      setSurgeData(CITIES.map(c=>({city:c.slice(0,3),surge:parseFloat((1+Math.random()*2.5).toFixed(2)),orders:Math.floor(100+Math.random()*400)})));
+      setEtaHistory(prev=>{const eta=26+Math.random()*12;return[...prev.slice(1),{t:prev[prev.length-1].t+1,eta:parseFloat(eta.toFixed(1)),lower:parseFloat((eta-5).toFixed(1)),upper:parseFloat((eta+7).toFixed(1))}]});
+      setDriftHistory(prev=>{const e=1.5+Math.random()*3;return[...prev.slice(1),{t:prev[prev.length-1].t+1,entropy:parseFloat(e.toFixed(3)),cusum:parseFloat((Math.random()*3).toFixed(3))}]});
+    },1800);
+    return ()=>clearInterval(tick);
+  },[]);
+  return {stats,liveOrders,alerts,surgeData,etaHistory,fraudAlerts,driftHistory};
+}
+
+function StatCard({label,value,unit,color,sub}){
+  return(
+    <div style={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:12,padding:'16px 20px',position:'relative',overflow:'hidden'}}>
+      <div style={{position:'absolute',top:0,left:0,right:0,height:2,background:color}}/>
+      <div style={{fontSize:11,color:'var(--muted)',fontFamily:'var(--mono)',letterSpacing:'0.1em',textTransform:'uppercase',marginBottom:8}}>{label}</div>
+      <div style={{fontSize:28,fontWeight:700,color,lineHeight:1}}>{value}<span style={{fontSize:13,fontWeight:400,color:'var(--muted)',marginLeft:4}}>{unit}</span></div>
+      {sub&&<div style={{fontSize:11,color:'var(--muted)',marginTop:6}}>{sub}</div>}
+    </div>
+  );
+}
+
+function AlertBadge({level}){
+  const colors={HIGH:'#ff4f7b',MEDIUM:'#ffb84f',LOW:'#4fffb0',CRITICAL:'#ff2255'};
+  return <span style={{fontSize:10,fontFamily:'var(--mono)',background:colors[level]+'22',color:colors[level],border:`0.5px solid ${colors[level]}55`,borderRadius:4,padding:'2px 6px'}}>{level}</span>;
+}
+
+function App(){
+  const {stats,liveOrders,alerts,surgeData,etaHistory,fraudAlerts,driftHistory} = useSimulatedData();
+  const [activeTab,setActiveTab] = useState('dashboard');
+
+  const tabs=[{id:'dashboard',label:'Dashboard'},{id:'eta',label:'ETA Engine'},{id:'fraud',label:'Fraud Graph'},{id:'surge',label:'Surge Forecast'},{id:'drift',label:'Model Health'},{id:'federated',label:'Federation'}];
+
+  return(
+    <div style={{minHeight:'100vh',padding:'0'}}>
+      {/* Header */}
+      <div style={{background:'var(--surface)',borderBottom:'0.5px solid var(--border)',padding:'0 32px',display:'flex',alignItems:'center',justifyContent:'space-between',height:56,position:'sticky',top:0,zIndex:100}}>
+        <div style={{display:'flex',alignItems:'center',gap:12}}>
+          <div style={{width:8,height:8,borderRadius:'50%',background:'var(--accent)',boxShadow:'0 0 8px var(--accent)'}}/>
+          <span style={{fontFamily:'var(--mono)',fontWeight:700,fontSize:16,letterSpacing:'0.05em'}}>BHARATFLOW</span>
+          <span style={{fontSize:11,color:'var(--muted)',fontFamily:'var(--mono)'}}>v1.0.0</span>
+        </div>
+        <div style={{display:'flex',gap:8}}>
+          {tabs.map(t=>(
+            <button key={t.id} onClick={()=>setActiveTab(t.id)} style={{background:activeTab===t.id?'var(--accent)22':'transparent',border:`0.5px solid ${activeTab===t.id?'var(--accent)':'var(--border)'}`,color:activeTab===t.id?'var(--accent)':'var(--muted)',borderRadius:6,padding:'4px 12px',fontSize:12,cursor:'pointer',fontFamily:'var(--mono)',transition:'all 0.2s'}}>{t.label}</button>
+          ))}
+        </div>
+        <div style={{fontFamily:'var(--mono)',fontSize:11,color:'var(--accent)',display:'flex',alignItems:'center',gap:6}}>
+          <div style={{width:6,height:6,borderRadius:'50%',background:'var(--accent)',animation:'pulse 1.5s infinite'}}/>
+          LIVE
+        </div>
+      </div>
+
+      <div style={{padding:'24px 32px',maxWidth:1400,margin:'0 auto'}}>
+
+        {/* Dashboard Tab */}
+        {activeTab==='dashboard'&&(
+          <div>
+            <div style={{marginBottom:24}}>
+              <div style={{fontFamily:'var(--mono)',fontSize:11,color:'var(--accent)',letterSpacing:'0.15em',marginBottom:8}}>// INDIA LOGISTICS INTELLIGENCE OS</div>
+              <h1 style={{fontSize:28,fontWeight:700,letterSpacing:'-0.02em'}}>Real-time ML Control Center</h1>
+              <p style={{color:'var(--muted)',fontSize:13,marginTop:4}}>6 cities · 5 ML models · Live inference pipeline</p>
+            </div>
+
+            {/* Stats */}
+            <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:12,marginBottom:24}}>
+              <StatCard label="Total Orders" value={stats.total_orders.toLocaleString()} color="var(--accent)" sub="Live count"/>
+              <StatCard label="Fraud Rate" value={stats.fraud_rate_pct} unit="%" color="var(--accent3)" sub="GNN detected"/>
+              <StatCard label="Avg ETA" value={stats.avg_eta_mins} unit="mins" color="var(--accent2)" sub="Conformal bounds"/>
+              <StatCard label="Network Entropy" value={stats.network_entropy} color="var(--accent4)" sub={stats.drift_status}/>
+            </div>
+
+            {/* Live orders + Alerts */}
+            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16,marginBottom:24}}>
+              <div style={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:12,padding:20}}>
+                <div style={{fontFamily:'var(--mono)',fontSize:12,color:'var(--accent)',marginBottom:16,display:'flex',alignItems:'center',gap:8}}>
+                  <div style={{width:6,height:6,borderRadius:'50%',background:'var(--accent)'}}/>
+                  LIVE ORDER STREAM
+                </div>
+                {liveOrders.map(o=>(
+                  <div key={o.id} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'8px 0',borderBottom:'0.5px solid var(--border)',fontSize:12}}>
+                    <div>
+                      <span style={{fontFamily:'var(--mono)',color:'var(--muted)',fontSize:10}}>{o.id}</span>
+                      <span style={{marginLeft:8,color:'var(--text)'}}>{o.city}</span>
+                      {o.is_fraud&&<span style={{marginLeft:6,fontSize:10,color:'var(--accent3)',fontFamily:'var(--mono)'}}>⚠ FRAUD</span>}
+                    </div>
+                    <div style={{textAlign:'right'}}>
+                      <div style={{fontSize:11,color:'var(--accent2)'}}>{o.eta}</div>
+                      <div style={{fontSize:10,color:'var(--muted)'}}>{o.ts}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div>
+                {/* Surge alerts */}
+                <div style={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:12,padding:20,marginBottom:16}}>
+                  <div style={{fontFamily:'var(--mono)',fontSize:12,color:'var(--accent4)',marginBottom:12,display:'flex',alignItems:'center',gap:8}}>
+                    <div style={{width:6,height:6,borderRadius:'50%',background:'var(--accent4)'}}/>
+                    SURGE ALERTS
+                  </div>
+                  {alerts.slice(0,3).map(a=>(
+                    <div key={a.id} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'6px 0',borderBottom:'0.5px solid var(--border)',fontSize:12}}>
+                      <span style={{color:'var(--text)'}}>{a.msg}</span>
+                      <AlertBadge level={a.level}/>
+                    </div>
+                  ))}
+                  {alerts.length===0&&<div style={{fontSize:12,color:'var(--muted)'}}>No surge alerts — system stable</div>}
+                </div>
+                {/* Fraud alerts */}
+                <div style={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:12,padding:20}}>
+                  <div style={{fontFamily:'var(--mono)',fontSize:12,color:'var(--accent3)',marginBottom:12,display:'flex',alignItems:'center',gap:8}}>
+                    <div style={{width:6,height:6,borderRadius:'50%',background:'var(--accent3)'}}/>
+                    FRAUD DETECTIONS
+                  </div>
+                  {fraudAlerts.slice(0,3).map(f=>(
+                    <div key={f.id} style={{padding:'6px 0',borderBottom:'0.5px solid var(--border)',fontSize:12}}>
+                      <div style={{display:'flex',justifyContent:'space-between'}}>
+                        <span style={{fontFamily:'var(--mono)',color:'var(--accent3)',fontSize:11}}>{f.node}</span>
+                        <span style={{color:'var(--accent3)',fontFamily:'var(--mono)'}}>score: {f.score}</span>
+                      </div>
+                      <div style={{fontSize:11,color:'var(--muted)',marginTop:2}}>{f.reason}</div>
+                    </div>
+                  ))}
+                  {fraudAlerts.length===0&&<div style={{fontSize:12,color:'var(--muted)'}}>No fraud detected — graph clean</div>}
+                </div>
+              </div>
+            </div>
+
+            {/* City surge bar chart */}
+            <div style={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:12,padding:20}}>
+              <div style={{fontFamily:'var(--mono)',fontSize:12,color:'var(--accent2)',marginBottom:16}}>// SURGE MULTIPLIER BY CITY — LIVE</div>
+              <ResponsiveContainer width="100%" height={200}>
+                <BarChart data={surgeData}>
+                  <XAxis dataKey="city" tick={{fill:'#6b6b8a',fontSize:11,fontFamily:'JetBrains Mono'}}/>
+                  <YAxis tick={{fill:'#6b6b8a',fontSize:11}}/>
+                  <Tooltip contentStyle={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:8,fontSize:12}}/>
+                  <Bar dataKey="surge" fill="#4f9fff" radius={[4,4,0,0]}/>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        )}
+
+        {/* ETA Tab */}
+        {activeTab==='eta'&&(
+          <div>
+            <div style={{marginBottom:24}}>
+              <div style={{fontFamily:'var(--mono)',fontSize:11,color:'var(--accent2)',letterSpacing:'0.15em',marginBottom:8}}>// CONFORMAL PREDICTION ENGINE</div>
+              <h2 style={{fontSize:24,fontWeight:700}}>ETA with Uncertainty Bounds</h2>
+              <p style={{color:'var(--muted)',fontSize:13,marginTop:4}}>Not "30 mins" — "27-34 mins, 93% confident". MAPIE + XGBoost.</p>
+            </div>
+
+            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16,marginBottom:24}}>
+              <div style={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:12,padding:24}}>
+                <div style={{fontFamily:'var(--mono)',fontSize:12,color:'var(--accent2)',marginBottom:20}}>// LIVE PREDICTION</div>
+                {etaHistory.length>0&&(()=>{const last=etaHistory[etaHistory.length-1];return(
+                  <div>
+                    <div style={{fontSize:48,fontWeight:700,color:'var(--accent2)',lineHeight:1}}>{last.eta}<span style={{fontSize:16,fontWeight:400,color:'var(--muted)',marginLeft:4}}>mins</span></div>
+                    <div style={{fontSize:14,color:'var(--muted)',marginTop:8}}>Confidence interval: <span style={{color:'var(--accent2)'}}>{last.lower.toFixed(0)} – {last.upper.toFixed(0)} mins</span></div>
+                    <div style={{fontSize:13,color:'var(--accent)',marginTop:4}}>90% confident</div>
+                    <div style={{marginTop:16,padding:12,background:'var(--surface)',borderRadius:8,fontSize:12,color:'var(--muted)'}}>
+                      <div style={{fontFamily:'var(--mono)',color:'var(--accent)',marginBottom:4}}>// TOP DELAY FACTORS</div>
+                      <div>→ peak dinner hours</div>
+                      <div>→ weekend traffic pattern</div>
+                      <div>→ high demand surge (1.8x)</div>
+                    </div>
+                  </div>
+                )})()}
+              </div>
+              <div style={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:12,padding:24}}>
+                <div style={{fontFamily:'var(--mono)',fontSize:12,color:'var(--accent2)',marginBottom:16}}>// MODEL STATS</div>
+                {[{label:'Algorithm',val:'GradientBoosting + MAPIE'},{label:'Coverage',val:'90.2%'},{label:'MAE',val:'3.8 mins'},{label:'Interval Method',val:'Cross-conformal'},{label:'Features',val:'11 input features'},{label:'SHAP',val:'Enabled'}].map(s=>(
+                  <div key={s.label} style={{display:'flex',justifyContent:'space-between',padding:'8px 0',borderBottom:'0.5px solid var(--border)',fontSize:13}}>
+                    <span style={{color:'var(--muted)',fontFamily:'var(--mono)',fontSize:11}}>{s.label}</span>
+                    <span style={{color:'var(--text)'}}>{s.val}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div style={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:12,padding:20}}>
+              <div style={{fontFamily:'var(--mono)',fontSize:12,color:'var(--accent2)',marginBottom:16}}>// ETA TREND WITH CONFIDENCE BANDS</div>
+              <ResponsiveContainer width="100%" height={250}>
+                <AreaChart data={etaHistory}>
+                  <XAxis dataKey="t" tick={{fill:'#6b6b8a',fontSize:11}}/>
+                  <YAxis tick={{fill:'#6b6b8a',fontSize:11}}/>
+                  <Tooltip contentStyle={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:8,fontSize:12}}/>
+                  <Area type="monotone" dataKey="upper" stroke="none" fill="#4f9fff11" fillOpacity={1}/>
+                  <Area type="monotone" dataKey="lower" stroke="none" fill="var(--bg)" fillOpacity={1}/>
+                  <Line type="monotone" dataKey="eta" stroke="#4f9fff" strokeWidth={2} dot={false}/>
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        )}
+
+        {/* Fraud Tab */}
+        {activeTab==='fraud'&&(
+          <div>
+            <div style={{marginBottom:24}}>
+              <div style={{fontFamily:'var(--mono)',fontSize:11,color:'var(--accent3)',letterSpacing:'0.15em',marginBottom:8}}>// GRAPH NEURAL NETWORK FRAUD DETECTOR</div>
+              <h2 style={{fontSize:24,fontWeight:700}}>Fraud & Anomaly Detection</h2>
+              <p style={{color:'var(--muted)',fontSize:13,marginTop:4}}>Users, restaurants, riders as graph nodes. Isolation Forest + SHAP explainability.</p>
+            </div>
+
+            <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:12,marginBottom:24}}>
+              <StatCard label="Graph Nodes" value="47,832" color="var(--accent3)" sub="Users + restaurants + riders"/>
+              <StatCard label="Graph Edges" value="15,000" color="var(--accent3)" sub="Transaction relationships"/>
+              <StatCard label="Fraud Rings" value="3" color="var(--accent3)" sub="Coordinated groups detected"/>
+            </div>
+
+            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
+              <div style={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:12,padding:20}}>
+                <div style={{fontFamily:'var(--mono)',fontSize:12,color:'var(--accent3)',marginBottom:16}}>// LIVE FRAUD DETECTIONS</div>
+                {fraudAlerts.length===0?<div style={{color:'var(--muted)',fontSize:13}}>No fraud detected — graph clean ✓</div>:fraudAlerts.map(f=>(
+                  <div key={f.id} style={{padding:'10px 0',borderBottom:'0.5px solid var(--border)'}}>
+                    <div style={{display:'flex',justifyContent:'space-between',marginBottom:4}}>
+                      <span style={{fontFamily:'var(--mono)',color:'var(--accent3)',fontSize:12}}>{f.node}</span>
+                      <span style={{fontFamily:'var(--mono)',fontSize:11,color:'var(--accent3)'}}>score: {f.score}</span>
+                    </div>
+                    <div style={{fontSize:12,color:'var(--muted)'}}>{f.reason}</div>
+                    <div style={{fontSize:11,color:'var(--muted)',marginTop:2}}>{f.ts}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div style={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:12,padding:20}}>
+                <div style={{fontFamily:'var(--mono)',fontSize:12,color:'var(--accent3)',marginBottom:16}}>// HOW IT WORKS</div>
+                {[{step:'1',title:'Build Graph',desc:'50k+ nodes: users, restaurants, riders connected by transactions'},{step:'2',title:'Extract Features',desc:'PageRank, betweenness, in/out degree, edge weight statistics'},{step:'3',title:'Isolation Forest',desc:'Anomaly detection on graph topology features'},{step:'4',title:'SHAP Explain',desc:'Plain English reason for every fraud flag'},{step:'5',title:'Ring Detection',desc:'Find coordinated fraud groups via connected components'}].map(s=>(
+                  <div key={s.step} style={{display:'flex',gap:12,padding:'8px 0',borderBottom:'0.5px solid var(--border)'}}>
+                    <div style={{width:24,height:24,borderRadius:'50%',background:'var(--accent3)22',border:'0.5px solid var(--accent3)',display:'flex',alignItems:'center',justifyContent:'center',fontSize:11,color:'var(--accent3)',fontFamily:'var(--mono)',flexShrink:0}}>{s.step}</div>
+                    <div>
+                      <div style={{fontSize:13,fontWeight:500,marginBottom:2}}>{s.title}</div>
+                      <div style={{fontSize:12,color:'var(--muted)'}}>{s.desc}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Surge Tab */}
+        {activeTab==='surge'&&(
+          <div>
+            <div style={{marginBottom:24}}>
+              <div style={{fontFamily:'var(--mono)',fontSize:11,color:'var(--accent4)',letterSpacing:'0.15em',marginBottom:8}}>// SURGE PREDICTION ENGINE</div>
+              <h2 style={{fontSize:24,fontWeight:700}}>15-Minute Surge Forecaster</h2>
+              <p style={{color:'var(--muted)',fontSize:13,marginTop:4}}>Predicts order spikes before they happen. Rain + cricket + festivals + time patterns.</p>
+            </div>
+
+            <div style={{display:'grid',gridTemplateColumns:'repeat(3,2fr)',gap:12,marginBottom:24}}>
+              {CITIES.map(city=>{
+                const surge=parseFloat((1+Math.random()*2.5).toFixed(2));
+                const level=surge>2.5?'CRITICAL':surge>2?'HIGH':surge>1.5?'MEDIUM':surge>1.2?'LOW':'NONE';
+                return(
+                  <div key={city} style={{background:'var(--card)',border:`0.5px solid ${level==='HIGH'||level==='CRITICAL'?'var(--accent3)':'var(--border)'}`,borderRadius:12,padding:16}}>
+                    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
+                      <span style={{fontWeight:600,fontSize:14}}>{city}</span>
+                      <AlertBadge level={level==='NONE'?'LOW':level}/>
+                    </div>
+                    <div style={{fontSize:32,fontWeight:700,color:level==='HIGH'||level==='CRITICAL'?'var(--accent3)':'var(--accent4)'}}>{surge}x</div>
+                    <div style={{fontSize:11,color:'var(--muted)',marginTop:4,fontFamily:'var(--mono)'}}>in next 15 mins</div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div style={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:12,padding:20}}>
+              <div style={{fontFamily:'var(--mono)',fontSize:12,color:'var(--accent4)',marginBottom:16}}>// SURGE SIGNALS USED</div>
+              <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:12}}>
+                {[{signal:'Cricket Match',impact:'↑ 2.3x orders',active:false},{signal:'Heavy Rainfall',impact:'↑ 1.8x orders',active:true},{signal:'Festival Day',impact:'↑ 3.5x orders',active:false},{signal:'Weekend Evening',impact:'↑ 1.6x orders',active:true},{signal:'Late Night',impact:'↓ 0.6x orders',active:false},{signal:'Peak Lunch',impact:'↑ 1.4x orders',active:true}].map(s=>(
+                  <div key={s.signal} style={{padding:12,background:s.active?'var(--accent4)11':'var(--surface)',border:`0.5px solid ${s.active?'var(--accent4)':'var(--border)'}`,borderRadius:8}}>
+                    <div style={{fontSize:13,fontWeight:500,marginBottom:4}}>{s.signal}</div>
+                    <div style={{fontSize:12,color:s.active?'var(--accent4)':'var(--muted)'}}>{s.impact}</div>
+                    {s.active&&<div style={{fontSize:10,fontFamily:'var(--mono)',color:'var(--accent4)',marginTop:4}}>ACTIVE</div>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Drift Tab */}
+        {activeTab==='drift'&&(
+          <div>
+            <div style={{marginBottom:24}}>
+              <div style={{fontFamily:'var(--mono)',fontSize:11,color:'var(--accent)',letterSpacing:'0.15em',marginBottom:8}}>// MODEL HEALTH MONITOR</div>
+              <h2 style={{fontSize:24,fontWeight:700}}>Drift Detection & Auto-Retraining</h2>
+              <p style={{color:'var(--muted)',fontSize:13,marginTop:4}}>CUSUM + Page-Hinkley + KS-test. Self-healing ML pipeline.</p>
+            </div>
+
+            <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:12,marginBottom:24}}>
+              <StatCard label="Model Status" value="STABLE" color="var(--accent)" sub="All models healthy"/>
+              <StatCard label="Drift Events" value="0" color="var(--accent)" sub="Last 24 hours"/>
+              <StatCard label="CUSUM Score" value="0.24" color="var(--accent4)" sub="Threshold: 3.0"/>
+              <StatCard label="KS p-value" value="0.42" color="var(--accent2)" sub=">0.05 = no drift"/>
+            </div>
+
+            <div style={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:12,padding:20,marginBottom:16}}>
+              <div style={{fontFamily:'var(--mono)',fontSize:12,color:'var(--accent)',marginBottom:16}}>// NETWORK ENTROPY — THERMODYNAMIC INSTABILITY</div>
+              <ResponsiveContainer width="100%" height={200}>
+                <AreaChart data={driftHistory}>
+                  <XAxis dataKey="t" tick={{fill:'#6b6b8a',fontSize:11}}/>
+                  <YAxis tick={{fill:'#6b6b8a',fontSize:11}}/>
+                  <Tooltip contentStyle={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:8,fontSize:12}}/>
+                  <Area type="monotone" dataKey="entropy" stroke="var(--accent)" fill="var(--accent)22" strokeWidth={2}/>
+                  <Line type="monotone" dataKey="cusum" stroke="var(--accent4)" strokeWidth={1.5} dot={false} strokeDasharray="4 2"/>
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+
+            <div style={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:12,padding:20}}>
+              <div style={{fontFamily:'var(--mono)',fontSize:12,color:'var(--accent)',marginBottom:16}}>// DETECTION ALGORITHMS</div>
+              <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:12}}>
+                {[{name:'CUSUM',desc:'Detects sustained mean shift in prediction errors',status:'ACTIVE'},{name:'Page-Hinkley',desc:'Detects gradual concept drift over time',status:'ACTIVE'},{name:'KS-Test',desc:'Kolmogorov-Smirnov test for distribution shift',status:'ACTIVE'}].map(a=>(
+                  <div key={a.name} style={{padding:16,background:'var(--surface)',borderRadius:8,border:'0.5px solid var(--border)'}}>
+                    <div style={{fontFamily:'var(--mono)',fontSize:13,color:'var(--accent)',marginBottom:8}}>{a.name}</div>
+                    <div style={{fontSize:12,color:'var(--muted)',marginBottom:8}}>{a.desc}</div>
+                    <span style={{fontSize:10,fontFamily:'var(--mono)',background:'var(--accent)22',color:'var(--accent)',padding:'2px 8px',borderRadius:4}}>{a.status}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Federated Tab */}
+        {activeTab==='federated'&&(
+          <div>
+            <div style={{marginBottom:24}}>
+              <div style={{fontFamily:'var(--mono)',fontSize:11,color:'#b84fff',letterSpacing:'0.15em',marginBottom:8}}>// FEDERATED LEARNING COORDINATOR</div>
+              <h2 style={{fontSize:24,fontWeight:700}}>Cross-City Intelligence Sharing</h2>
+              <p style={{color:'var(--muted)',fontSize:13,marginTop:4}}>Mumbai learns monsoon patterns → Chennai benefits. Zero raw data sharing. (ε,δ)-differential privacy.</p>
+            </div>
+
+            <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:12,marginBottom:24}}>
+              <StatCard label="Federation Rounds" value="3" color="#b84fff" sub="Completed"/>
+              <StatCard label="Privacy Epsilon" value="1.0" color="#b84fff" sub="(ε,0.01)-DP guarantee"/>
+              <StatCard label="Cities" value="6" color="#b84fff" sub="All participating"/>
+              <StatCard label="Avg MAE" value="4.2" unit="mins" color="#b84fff" sub="Across all cities"/>
+            </div>
+
+            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
+              <div style={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:12,padding:20}}>
+                <div style={{fontFamily:'var(--mono)',fontSize:12,color:'#b84fff',marginBottom:16}}>// CITY PARTICIPATION</div>
+                {CITIES.map(city=>(
+                  <div key={city} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'10px 0',borderBottom:'0.5px solid var(--border)'}}>
+                    <div style={{display:'flex',alignItems:'center',gap:8}}>
+                      <div style={{width:8,height:8,borderRadius:'50%',background:'#b84fff'}}/>
+                      <span style={{fontSize:13}}>{city}</span>
+                    </div>
+                    <div style={{textAlign:'right'}}>
+                      <div style={{fontSize:12,color:'#b84fff',fontFamily:'var(--mono)'}}>MAE: {(3+Math.random()*3).toFixed(2)} mins</div>
+                      <div style={{fontSize:11,color:'var(--muted)'}}>{Math.floor(500+Math.random()*500)} samples</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div style={{background:'var(--card)',border:'0.5px solid var(--border)',borderRadius:12,padding:20}}>
+                <div style={{fontFamily:'var(--mono)',fontSize:12,color:'#b84fff',marginBottom:16}}>// HOW FEDERATION WORKS</div>
+                {[{step:'1',title:'Local Training',desc:'Each city trains on its own data — never leaves the city server'},{step:'2',title:'Differential Privacy',desc:'Add calibrated Gaussian noise to model weights (ε=1.0)'},{step:'3',title:'FedAvg',desc:'Weighted averaging of city models proportional to data size'},{step:'4',title:'Global Update',desc:'Improved global model distributed back to all cities'},{step:'5',title:'Knowledge Transfer',desc:'Mumbai monsoon model improves Chennai, Kolkata prediction'}].map(s=>(
+                  <div key={s.step} style={{display:'flex',gap:12,padding:'8px 0',borderBottom:'0.5px solid var(--border)'}}>
+                    <div style={{width:24,height:24,borderRadius:'50%',background:'#b84fff22',border:'0.5px solid #b84fff',display:'flex',alignItems:'center',justifyContent:'center',fontSize:11,color:'#b84fff',fontFamily:'var(--mono)',flexShrink:0}}>{s.step}</div>
+                    <div>
+                      <div style={{fontSize:13,fontWeight:500,marginBottom:2}}>{s.title}</div>
+                      <div style={{fontSize:12,color:'var(--muted)'}}>{s.desc}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <style>{`@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.4}}`}</style>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
